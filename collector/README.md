@@ -163,6 +163,8 @@ set after a later success, so compare its time with `last_success`.
 | `COLLECTOR_RUN_AT` | `04:30` | Daily fetch time(s), local (`TZ`) |
 | `COLLECTOR_RUN_ON_START` | `auto` | `auto` runs at start unless a run succeeded in the last 20 h; `1` / `0` |
 | `COLLECTOR_BILLS` | `1` | Download bill PDFs |
+| `COLLECTOR_RETRY_DELAYS` | `10,30` | Minutes before each retry of a scheduled run that was blocked or got no hourly data; empty turns retries off |
+| `COLLECTOR_FULL_BACKFILL_DAYS` | `14` | Days between full-lookback hourly fetches; other runs fetch from three days before the newest archived hour. `0` always fetches the full lookback |
 | `DATA_DIR`, `HOURLY_USAGE_FILE`, `DAILY_USAGE_FILE`, `BILL_ARCHIVE_DIR`, `HOURLY_LOOKBACK_DAYS`, `DUQUESNE_PUPPETEER_*` | | As for the notifier |
 
 The image starts as root only so `run.sh` can map add-on options and make `/data`

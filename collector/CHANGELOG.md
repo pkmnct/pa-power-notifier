@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.1.3
+
+- Hourly usage is now fetched incrementally: from three days before the newest archived hour
+  instead of paging the whole 400-day lookback (14+ requests) every day. A full pass still
+  runs when the archive is empty or unreadable, and at least every 14 days
+  (`COLLECTOR_FULL_BACKFILL_DAYS`; `0` always runs the full pass). The run record shows
+  `hourly_mode`.
+- A scheduled run that was blocked by the bot wall, or fetched no hourly data, is retried after
+  10 and then 30 minutes (`COLLECTOR_RETRY_DELAYS`, minutes; empty turns retries off). A rejected
+  login or an unwritable archive is not retried.
+
 ## 0.1.2
 
 - Fixes the blocked fetches of 0.1.1: from 2026-11-23 every run got an Incapsula "Request

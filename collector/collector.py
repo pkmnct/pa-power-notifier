@@ -23,6 +23,10 @@ Env:
   COLLECTOR_RUN_AT      local time(s) for the daily fetch, "HH:MM[,HH:MM...]" (default 04:30)
   COLLECTOR_RUN_ON_START  auto (default: run if no success in the last 20 h), 1, or 0
   COLLECTOR_BILLS       1 (default) to download new bill PDFs each run, 0 to skip
+  COLLECTOR_RETRY_DELAYS  minutes to wait before each retry of a scheduled run that was blocked
+                        or fetched no hourly data, "10,30" by default; "" turns retries off
+  COLLECTOR_FULL_BACKFILL_DAYS  days between full-lookback hourly fetches (default 14); other
+                        runs fetch only from just before the newest archived hour
   DATA_DIR, HOURLY_USAGE_FILE, DAILY_USAGE_FILE, BILL_ARCHIVE_DIR, HOURLY_LOOKBACK_DAYS,
   DUQUESNE_* browser options — as for the notifier.
 
@@ -58,6 +62,15 @@ DEFAULT_PORT = 8765
 DEFAULT_RUN_AT = "04:30"
 DEFAULT_USAGE_DAYS = 30
 RECENT_SUCCESS = timedelta(hours=20)
+DEFAULT_RETRY_DELAYS_MIN = "10,30"
+# Failures worth another try later: a bot wall or an empty hourly feed usually clears. A
+# rejected login would only repeat (and risk locking the account), and an unwritable
+# archive needs a person.
+RETRYABLE_KINDS = ("blocked", "hourly")
+DEFAULT_FULL_BACKFILL_DAYS = 14
+# Hours re-read before the newest archived one: Opower revises recent reads and fills
+# cost after the kWh, which the archive's merge picks up.
+HOURLY_OVERLAP_DAYS = 3
 # first_started_at for a pre-existing collector that never succeeded: "long ago".
 FIRST_START_UNKNOWN = "1970-01-01T00:00:00+00:00"
 
@@ -312,6 +325,9 @@ class Collector:
         self.state.setdefault("last_error", None)
         self.state.setdefault("last_run", None)
         self.running = False
+        # How the latest run_once ended: None (success), "busy" (another run held the lock),
+        # or the failure kind recorded in last_error.
+        self.last_outcome: Optional[str] = None
         self.next_run: Optional[datetime] = None
         self.started_at = _now()
         # Kept across restarts, so a collector that has never succeeded can't look fresh
@@ -352,11 +368,13 @@ class Collector:
         """One fetch-and-archive pass. Returns True on success; never raises."""
         if not self._lock.acquire(blocking=False):
             logger.info("A run is already in progress")
+            self.last_outcome = "busy"
             return False
         self.running = True
         started = _now()
         run: Dict[str, Any] = {"started_at": _iso(started), "warnings": []}
         ok = False
+        self.last_outcome = None
         try:
             self._fetch(run)
             ok = True
@@ -373,6 +391,7 @@ class Collector:
             logger.error(
                 "Collector run failed (%s): %s", kind, e, exc_info=kind not in ("auth", "blocked", "hourly", "archive")
             )
+            self.last_outcome = kind
             self.state["last_error"] = {"at": _iso(_now()), "type": kind, "message": str(e)}
         finally:
             run["finished_at"] = _iso(_now())
@@ -402,7 +421,9 @@ class Collector:
         # Raises DuquesneAuthError / DuquesneBlockedError: the run's main failure modes.
         client.ensure_authenticated()
 
-        lookback = int(os.getenv("HOURLY_LOOKBACK_DAYS") or core.DEFAULT_HOURLY_LOOKBACK_DAYS)
+        full_lookback = int(os.getenv("HOURLY_LOOKBACK_DAYS") or core.DEFAULT_HOURLY_LOOKBACK_DAYS)
+        lookback = self._hourly_lookback(full_lookback, HourlyUsageStore)
+        run["hourly_mode"] = "full" if lookback >= full_lookback else "incremental"
         hourly = client.fetch_hourly_history(lookback)
         # Archive files that weren't saved this run: one that couldn't be read is never
         # saved over, so the run must fail loudly rather than look like a success while
@@ -416,6 +437,8 @@ class Collector:
             store.save()  # a failure is recorded with its cause, collected below
         run["hourly_fetched"] = len(hourly)
         run["hourly_errors"] = client.last_hourly_errors
+        if run["hourly_mode"] == "full" and hourly and not client.last_hourly_errors:
+            self.state["last_full_backfill"] = _iso(_now())
         # Nothing back, after requests failed or after we'd had hourly data before: the
         # hourly feed is broken, not empty. The rest of the run still goes ahead, but it
         # must not count as a success (Home Assistant's stale repair keys off that).
@@ -465,7 +488,69 @@ class Collector:
                 + (f" ({client.last_hourly_errors} request(s) failed)" if client.last_hourly_errors else "")
             )
 
+    def _hourly_lookback(self, full_lookback: int, store_cls) -> int:
+        """
+        Days of hourly history to ask for. Paging the whole lookback every day is 14+ requests
+        to a site that blocks bots, for data already archived. Ask only from a few days before
+        the newest archived hour, and do the full pass when the archive is empty or unreadable,
+        when the last clean full pass is older than COLLECTOR_FULL_BACKFILL_DAYS, or when the
+        gap since the newest hour is as long as the full lookback.
+        """
+        try:
+            every = int(os.getenv("COLLECTOR_FULL_BACKFILL_DAYS") or DEFAULT_FULL_BACKFILL_DAYS)
+        except ValueError:
+            every = DEFAULT_FULL_BACKFILL_DAYS
+        if every <= 0:
+            return full_lookback
+        try:
+            last_full = datetime.fromisoformat(self.state.get("last_full_backfill") or "")
+        except ValueError:
+            return full_lookback
+        if _now() - last_full > timedelta(days=every):
+            return full_lookback
+        with DATA_LOCK:
+            store = store_cls(hourly_path())
+            latest = None if store.load_failed else store.latest()
+        if latest is None:
+            return full_lookback
+        if latest.tzinfo is None:
+            latest = latest.astimezone()
+        days = (_now() - latest).days + HOURLY_OVERLAP_DAYS
+        return full_lookback if days >= full_lookback else days
+
     # -- schedule ----------------------------------------------------------
+
+    @staticmethod
+    def retry_delays() -> List[float]:
+        """Seconds to wait before each retry of a scheduled run (COLLECTOR_RETRY_DELAYS, minutes)."""
+        spec = os.getenv("COLLECTOR_RETRY_DELAYS")
+        if spec is None:
+            spec = DEFAULT_RETRY_DELAYS_MIN
+        out = []
+        for part in spec.split(","):
+            part = part.strip()
+            if not part:
+                continue
+            try:
+                minutes = float(part)
+            except ValueError:
+                raise SystemExit(f"COLLECTOR_RETRY_DELAYS: invalid minutes {part!r}")
+            if minutes <= 0:
+                raise SystemExit(f"COLLECTOR_RETRY_DELAYS: {part!r} must be above 0")
+            out.append(minutes * 60)
+        return out
+
+    def run_with_retries(self, stop: threading.Event) -> bool:
+        """run_once, then retry after each delay while the failure is one that usually clears."""
+        ok = self.run_once()
+        for delay in self.retry_delays():
+            if ok or stop.is_set() or self.last_outcome not in RETRYABLE_KINDS:
+                break
+            logger.warning("Run failed (%s); retrying in %.0f min", self.last_outcome, delay / 60)
+            if stop.wait(delay):
+                break
+            ok = self.run_once()
+        return ok
 
     @staticmethod
     def run_times() -> List[Tuple[int, int]]:
@@ -513,14 +598,14 @@ class Collector:
     def schedule_loop(self, stop: threading.Event) -> None:
         times = self.run_times()
         if self.should_run_on_start():
-            self.run_once()
+            self.run_with_retries(stop)
         while not stop.is_set():
             self.next_run = self.next_after(_now(), times)
             logger.info("Next Duquesne fetch at %s", _iso(self.next_run))
             while not stop.is_set() and _now() < self.next_run:
                 stop.wait(min(60.0, max(1.0, (self.next_run - _now()).total_seconds())))
             if not stop.is_set():
-                self.run_once()
+                self.run_with_retries(stop)
 
 
 # ---------------------------------------------------------------------------

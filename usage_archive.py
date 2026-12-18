@@ -772,6 +772,15 @@ class HourlyUsageStore:
     def all_records(self) -> List[HourlyUsageRecord]:
         return [HourlyUsageRecord(**r) for r in self._records.values()]
 
+    def latest(self) -> Optional[datetime]:
+        """The newest archived hour, or None when the store is empty or its dates are unreadable."""
+        for dt in sorted(self._records, reverse=True):
+            try:
+                return datetime.fromisoformat(dt)
+            except ValueError:
+                continue
+        return None
+
     def __len__(self) -> int:
         return len(self._records)
 
