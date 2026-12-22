@@ -70,6 +70,7 @@ def _recommendation_attrs(data: ShopperData) -> dict[str, Any]:
         "time_of_use_recommended": getattr(d, "tou_recommended", None),
         "baseline_source": data.baseline_source,
         "notes": [f"{level}: {msg}" for level, msg in data.notes],
+        "usage_through": data.usage_through.isoformat() if data.usage_through else None,
         "last_checked": data.updated.isoformat(),
     }
 

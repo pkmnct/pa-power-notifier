@@ -109,6 +109,24 @@ SOURCE_ENTITY = "sensor"
 SOURCE_VALUE = "configured value"
 SOURCE_PTC = "Price to Compare"
 
+# Electric usage older than this is flagged: the utility's hourly feed runs a day or two behind,
+# so a gap past that means the collector or the utility has stopped delivering.
+USAGE_STALE_AFTER = timedelta(days=4)
+
+
+def _newest_hour(records) -> datetime | None:
+    """The newest hour among usage records (UTC-aware), None when empty or unparseable."""
+    newest = None
+    for r in records:
+        try:
+            t = dt_util.parse_datetime(r.dt)
+        except (ValueError, TypeError):
+            continue
+        if t is not None and (newest is None or t > newest):
+            newest = t
+    return dt_util.as_utc(newest) if newest else None
+
+
 # Supplier sensor states that mean "on the utility's default service".
 DEFAULT_SERVICE_HINTS = ("default service", "duquesne light default")
 
@@ -139,6 +157,7 @@ class ShopperData:
     missing_inputs: list[str] = field(default_factory=list)  # configured sensors with no value
     tou: TOUAnalysisResult | None = None  # electric, when Time-of-Use was scored
     tou_rates: TOURates | None = None
+    usage_through: datetime | None = None  # electric: the newest hour of usage compared
     updated: datetime = field(default_factory=dt_util.utcnow)
 
     @property
@@ -666,6 +685,11 @@ class EnergyShopperCoordinator(DataUpdateCoordinator[ShopperData]):
                 today=dt_util.now().date(),
             )
         )
+        usage_through = _newest_hour(records)
+        if usage_through is not None and dt_util.utcnow() - usage_through > USAGE_STALE_AFTER:
+            notes.append(
+                ("warning", f"Usage data ends {dt_util.as_local(usage_through):%Y-%m-%d %H:%M}; the comparison is not using the last few days.")
+            )
         return ShopperData(
             fuel=FUEL_ELECTRIC,
             decision=result,
@@ -679,6 +703,7 @@ class EnergyShopperCoordinator(DataUpdateCoordinator[ShopperData]):
             current_supplier=supplier,
             tou=tou_result,
             tou_rates=tou_rates,
+            usage_through=usage_through,
         )
 
     # -- outputs: repair issues and events -----------------------------------------------

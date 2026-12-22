@@ -79,7 +79,11 @@ Add **Peoples Gas (Pennsylvania)** with your peopleseaccount.com login.
   row per billing cycle, about 24 months backfilled. Add them under Energy → Gas
   consumption.
 - **Sensors:** Price to Compare and commodity rate (USD/CCF, from the newest bill),
-  last bill amount and date, current balance.
+  last bill amount and date, current balance. The rate sensors carry a `service` attribute:
+  `supplier` (named on the bill), `default` (the bill PDF parsed and names none) or `unknown`
+  (the PDF couldn't be read, so a blank supplier proves nothing).
+- **Retries:** connection failures and 502/503/504 answers on reads are retried with a short
+  backoff; a login that was sent is never replayed.
 - **Option:** save every bill PDF under `config/peoples_gas/<account>/`.
 
 ## Energy Shopper
@@ -121,7 +125,8 @@ offer price, annual savings ($ and %), current supply rate, Price to Compare, pr
 annual use, and **offers ranked** (leaderboard and best-by-category in attributes).
 Electric adds **Time-of-Use annual savings** against your current plan, with your
 peak / off-peak / super-off-peak shares and what moving 25% or 50% of peak use overnight
-would save.
+would save. The electric recommendation's `usage_through` attribute is the newest hour of
+usage compared, and a note warns when it is more than four days old.
 
 Repair issues: **Cheaper supplier: X** (goes away on its own; ignoring it silences that
 supplier only), **Time-of-Use would save about $N a year**, and **Your supply rate rose

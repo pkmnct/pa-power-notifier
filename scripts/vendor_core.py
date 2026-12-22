@@ -27,6 +27,7 @@ VENDORED = {
     "peoples_gas": [
         "__init__.py",
         "gas.py",
+        "http.py",
         "utilities/__init__.py",
         "utilities/peoples_gas.py",
     ],
@@ -35,6 +36,7 @@ VENDORED = {
         "decision.py",
         "eligibility.py",
         "gas.py",
+        "http.py",
         "markets/__init__.py",
         "markets/base.py",
         "markets/pa.py",
