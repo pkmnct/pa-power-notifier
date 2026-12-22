@@ -41,6 +41,8 @@ from typing import Dict, List, Optional, Tuple, Union
 
 import requests
 
+from ..http import retrying_session
+
 logger = logging.getLogger(__name__)
 
 BASE_URL = "https://peopleseaccount.com/Portal"
@@ -104,6 +106,18 @@ class PeoplesGasAuthError(RuntimeError):
     """The portal rejected the username or password."""
 
 
+def service_kind(supplier: str, details: dict) -> str:
+    """
+    Who supplies the gas, from the newest bill: "supplier" (named on the bill), "default"
+    (the PDF parsed and names none) or "unknown" (no PDF, or nothing in it parsed: a blank
+    supplier then means we couldn't see, not that Peoples supplies it).
+    """
+    if supplier:
+        return "supplier"
+    parsed = any(v for k, v in (details or {}).items() if k != "supplier")
+    return "default" if parsed else "unknown"
+
+
 class PeoplesGasClient:
     """Authentication and API calls against peopleseaccount.com."""
 
@@ -115,7 +129,7 @@ class PeoplesGasClient:
     ):
         self.username = username or ""
         self.password = password or ""
-        self.session = session or requests.Session()
+        self.session = session or retrying_session()
         self.csrf_token: Optional[str] = None
         self._logged_in = False
         self._account_no: Optional[str] = None

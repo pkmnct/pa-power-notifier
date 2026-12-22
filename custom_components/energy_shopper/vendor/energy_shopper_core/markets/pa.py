@@ -15,6 +15,7 @@ from urllib.parse import parse_qs, unquote_plus, urlparse
 
 import requests
 
+from ..http import retrying_session
 from ..models import Rate
 from .base import OfferListing
 
@@ -139,7 +140,7 @@ class PaPowerSwitch:
         return params
 
     def fetch_offers(self) -> OfferListing:
-        resp = (self._session or requests).get(PA_POWER_SWITCH_CSV_URL, params=self.params(), timeout=30)
+        resp = (self._session or retrying_session()).get(PA_POWER_SWITCH_CSV_URL, params=self.params(), timeout=30)
         resp.raise_for_status()
         offers = only_service_type(parse_offers_csv(resp.text, "electric"), self.service_type)
         return OfferListing(offers, resp.text)
@@ -171,7 +172,7 @@ class PaGasSwitch:
         return {"id": self.distributor_id, "servicetype": self.service_type}
 
     def fetch_offers(self) -> OfferListing:
-        resp = (self._session or requests).get(PA_GAS_SWITCH_CSV_URL, params=self.params(), timeout=30)
+        resp = (self._session or retrying_session()).get(PA_GAS_SWITCH_CSV_URL, params=self.params(), timeout=30)
         resp.raise_for_status()
         offers = only_service_type(parse_offers_csv(resp.text, "gas"), self.service_type)
         return OfferListing(offers, resp.text)
@@ -202,7 +203,7 @@ def scrape_pagasswitch_price_to_compare(
     """
     if not distributor_id or not zipcode:
         return None
-    sess = session or requests.Session()
+    sess = session or retrying_session()
     sess.headers.setdefault("User-Agent", "Mozilla/5.0 (compatible; PA-Power-Notifier/1.0)")
     try:
         r = sess.get(

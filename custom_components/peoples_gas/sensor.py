@@ -22,6 +22,7 @@ from homeassistant.helpers.update_coordinator import CoordinatorEntity
 from .const import CURRENCY, DOMAIN, MANUFACTURER, PORTAL_URL
 from .coordinator import PeoplesGasConfigEntry, PeoplesGasCoordinator, PeoplesGasData
 from .vendor.energy_shopper_core import gas
+from .vendor.energy_shopper_core.utilities import peoples_gas as pg
 
 PRICE_UNIT = f"{CURRENCY}/{UnitOfVolume.CENTUM_CUBIC_FEET}"
 
@@ -40,6 +41,9 @@ def _rate_attrs(key: str) -> Callable[[PeoplesGasData], dict[str, Any]]:
             "bill_date": bill.bill_date.isoformat(),
             "invoice": bill.invoice,
             "supplier": bill.supplier or None,
+            # "unknown" when the bill PDF couldn't be read: a blank supplier is then not
+            # evidence of default service.
+            "service": pg.service_kind(bill.supplier, bill.details),
         }
 
     return attrs

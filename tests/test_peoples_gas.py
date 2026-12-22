@@ -82,5 +82,27 @@ class PeoplesGasTests(unittest.TestCase):
             pg.PeoplesGasClient("", "").login()
 
 
+
+class HardeningTests(unittest.TestCase):
+    def test_default_session_retries_connection_failures_and_gateway_errors(self):
+        session = pg.PeoplesGasClient("u", "p").session
+        retry = session.get_adapter("https://www.peopleseaccount.com").max_retries
+        self.assertGreaterEqual(retry.connect, 3)
+        self.assertIn(503, retry.status_forcelist)
+        self.assertNotIn("POST", retry.allowed_methods)  # never replay a login that was sent
+
+    def test_an_injected_session_is_used_as_is(self):
+        import requests
+
+        mine = requests.Session()
+        self.assertIs(pg.PeoplesGasClient("u", "p", session=mine).session, mine)
+
+    def test_service_kind(self):
+        parsed = {"supplier": "", "price_to_compare_per_mcf": 3.5}
+        self.assertEqual(pg.service_kind("Nordic Energy", parsed), "supplier")
+        self.assertEqual(pg.service_kind("", parsed), "default")
+        self.assertEqual(pg.service_kind("", {}), "unknown")  # no PDF
+        self.assertEqual(pg.service_kind("", {"supplier": "", "mcf_used": None}), "unknown")  # nothing parsed
+
 if __name__ == "__main__":
     unittest.main()
