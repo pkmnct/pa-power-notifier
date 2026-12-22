@@ -244,3 +244,19 @@ async def test_account_lookup_failure_keeps_statistic_ids(
     after = (await _stats(hass))[CONSUMPTION_ID]
     assert len(after) == len(before) + 1
     assert after[-1]["sum"] == pytest.approx(before[-1]["sum"] + 30.0)  # 3 Mcf = 30 CCF
+
+
+async def test_failed_bill_pdf_is_read_again_on_the_next_poll(
+    hass: HomeAssistant, portal: FakePortal, config_entry: MockConfigEntry, entity_registry: er.EntityRegistry
+) -> None:
+    """A poll that gets no PDF for the newest bill must not keep its blank rates."""
+    portal.pdf_failures = 1
+    await _setup(hass, config_entry)
+    ptc = entity_registry.async_get_entity_id("sensor", DOMAIN, f"{ACCOUNT}_price_to_compare")
+    assert hass.states.get(ptc).state == "unknown"
+
+    await _poll(hass, config_entry)
+    assert float(hass.states.get(ptc).state) == pytest.approx(0.357)
+
+    await _poll(hass, config_entry)  # read now, so not downloaded a third time
+    assert len(portal.pdf_downloads) == 2

@@ -4,6 +4,7 @@ import json
 import os
 import sys
 import unittest
+from unittest import mock
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
@@ -96,6 +97,16 @@ class HardeningTests(unittest.TestCase):
 
         mine = requests.Session()
         self.assertIs(pg.PeoplesGasClient("u", "p", session=mine).session, mine)
+
+    def test_a_page_instead_of_a_bill_logs_in_again_and_retries(self):
+        client = pg.PeoplesGasClient("u", "p", session=mock.Mock())
+        client._account_no = "1"
+        page = mock.Mock(content=b"<html>", headers={"content-type": "text/html"})
+        pdf = mock.Mock(content=b"%PDF-1.4 x", headers={})
+        client.session.get.side_effect = [page, pdf]
+        with mock.patch.object(client, "_post", return_value={"d": "enc"}), mock.patch.object(client, "login") as login:
+            self.assertEqual(client.fetch_bill_pdf({"InvoiceNumber": "1"}), b"%PDF-1.4 x")
+        login.assert_called_once_with()
 
     def test_service_kind(self):
         parsed = {"supplier": "", "price_to_compare_per_mcf": 3.5}

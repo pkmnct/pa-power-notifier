@@ -295,6 +295,16 @@ class PeoplesGasClient:
         Download one bill's PDF. bill_row is a raw LoadW2UIGridData row (DBDate, InvoiceNumber).
         Mirrors BillingHistory.js BillPdfClick: encrypt the query server-side, then GET BillPDF.aspx.
         """
+        pdf = self._download_bill_pdf(bill_row)
+        if pdf is None:
+            try:  # the portal can answer with a web page; a fresh login may clear it
+                self.login()
+                pdf = self._download_bill_pdf(bill_row)
+            except (requests.RequestException, RuntimeError, ValueError) as e:
+                logger.warning("People's Gas bill retry failed: %s", e)
+        return pdf
+
+    def _download_bill_pdf(self, bill_row: dict) -> Optional[bytes]:
         account = self._account_number()
         if not account:
             logger.warning("People's Gas account number not found on bill dashboard")
