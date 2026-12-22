@@ -55,6 +55,7 @@ class FakePortal:
         self.balance = {"ToTalBalance": "193.7600", "BillDue": "04/12/2026"}
         self.pdf_downloads: list[str] = []
         self.logins = 0
+        self.pdf_failures = 0  # how many PDF downloads come back empty
 
     def add_cycle(self, month: int, year: int, mcf: float, bill_date: str, amount: float, invoice: str):
         self.current.append((month, year, mcf))
@@ -121,6 +122,9 @@ class FakeClient:
 
     def fetch_bill_pdf(self, row: dict) -> bytes:
         self.portal.pdf_downloads.append(row["InvoiceNumber"])
+        if self.portal.pdf_failures:
+            self.portal.pdf_failures -= 1
+            return None
         return b"%PDF-1.4 fake " + row["InvoiceNumber"].encode()
 
 

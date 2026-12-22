@@ -136,7 +136,12 @@ def fetch_portal_data(
     newest = _newest_bill_row(rows)
     if newest is not None:
         invoice = str(newest["InvoiceNumber"])
-        if previous_bill is not None and previous_bill.invoice == invoice:
+        # Reuse the last poll's bill only if its PDF was read; otherwise try the download again.
+        if (
+            previous_bill is not None
+            and previous_bill.invoice == invoice
+            and pg.service_kind(previous_bill.supplier, previous_bill.details) != "unknown"
+        ):
             latest = previous_bill
         else:
             latest = LatestBill(
